@@ -1,6 +1,7 @@
 * Added `ydb admin cluster bridge set-backup-credentials` to install or rotate a backup pile’s S3 keys from standard input.
 * `ydb scheme describe` shows the schema sync section of an asynchronous replication: last round, object count, objects that are not active with their kind (table or topic) and paths that are not replicated.
 * Include external data sources when expanding objects for `export s3`, `export nfs`, and `import s3`.
+* Added `--confirm-s3-route-change` to `ydb admin cluster config replace` for changes to a provisioned backup pile’s S3 route.
 
 ## 2.36.0 ##
 
