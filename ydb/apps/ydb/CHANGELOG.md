@@ -1,3 +1,4 @@
+* Added `ydb admin cluster bridge set-backup-credentials` to install or rotate a backup pile’s S3 keys from standard input.
 * `ydb scheme describe` shows the schema sync section of an asynchronous replication: last round, object count, objects that are not active with their kind (table or topic) and paths that are not replicated.
 * Added pile types and counts of backup members awaiting configuration to `ydb admin cluster bridge list --detailed`. The detailed `groups` view shows virtual group and BlobDepot tablet IDs, provisioning state and errors, and desired and applied configuration revisions. Group JSON reports `blob_depot_id` as a decimal string.
 * Include external data sources when expanding objects for `export s3`, `export nfs`, and `import s3`.
