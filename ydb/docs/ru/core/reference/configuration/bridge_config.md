@@ -43,13 +43,12 @@ bridge_config:
             channel_kind: Data
             count: 2
         s3:
+          credential_ref: archive-s3
           settings:
             endpoint: s3.example.com
             scheme: HTTPS
             bucket: ydb-archive
             object_key_pattern: production/cluster-a
-            access_key: <access-key>
-            secret_key: <secret-key>
           async_mode: {}
 ```
 
@@ -57,6 +56,6 @@ bridge_config:
 
 В секции `s3` задайте настройки S3 для BlobDepot и укажите `async_mode`. BlobDepot подтверждает запись после сохранения данных в локальном хранилище pile, затем в фоновом режиме выгружает данные в S3. Каждый BlobDepot добавляет своё имя к `object_key_pattern` и использует полученный путь как префикс ключей в бакете. В бакете хранятся данные блобов. Для работы pile также нужны метаданные локальных таблеток и статические группы.
 
-Кластер передаёт конфигурацию вместе с ключами доступа к S3 своим узлам. Ограничьте доступ к файлам конфигурации, учётным данным для регистрации узлов и сети interconnect. При установке соединения interconnect узлы обмениваются конфигурацией хранилища до начала сеанса TLS.
+В `credential_ref` укажите имя пары ключей для этого pile. Установите ключи командой `admin cluster bridge set-backup-credentials`. BlobStorage Controller сохраняет их в статическом хранилище отдельно от истории конфигурации кластера.
 
 О создании пулов, смене ключей и переключении роли `PRIMARY` см. в разделе [Управление резервным pile](../../devops/deployment-options/manual/bridge-management.md#backup-pile).

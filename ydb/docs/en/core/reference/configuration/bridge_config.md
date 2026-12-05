@@ -42,13 +42,12 @@ bridge_config:
             channel_kind: Data
             count: 2
         s3:
+          credential_ref: archive-s3
           settings:
             endpoint: s3.example.com
             scheme: HTTPS
             bucket: ydb-archive
             object_key_pattern: production/cluster-a
-            access_key: <access-key>
-            secret_key: <secret-key>
           async_mode: {}
 ```
 
@@ -56,6 +55,6 @@ Each channel profile names an operator-defined physical storage pool dedicated t
 
 The `s3` section uses BlobDepot S3 settings and requires `async_mode`. BlobDepot acknowledges a write after recording it on pile-local storage, then uploads eligible data to S3 in the background. Each BlobDepot appends its assigned name to `object_key_pattern` to form its key prefix in the bucket. The S3 bucket holds payloads. The local tablet metadata and static groups are also needed to serve the pile.
 
-The cluster distributes the configuration, including S3 access keys, to its nodes. Restrict access to configuration files, node bootstrap credentials, and the interconnect network. Nodes exchange the storage configuration during the initial interconnect handshake, before interconnect TLS starts.
+`credential_ref` names the credential pair for this pile. Install the pair with `admin cluster bridge set-backup-credentials`. The BlobStorage Controller stores the keys in static storage, separate from cluster configuration history.
 
 For pool creation, credential rotation, and promotion, see [Manage a backup pile](../../devops/deployment-options/manual/bridge-management.md#backup-pile).

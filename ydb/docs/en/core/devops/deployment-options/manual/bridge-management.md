@@ -261,6 +261,14 @@ For command details, see [provision-pile](../../../reference/ydb-cli/commands/br
 
 Upgrade the BlobStorage Controller and connected nodes to a version that supports backup piles before adding the first one. Register the pile and its nodes as described in [Add a pile](#add-pile). Set `type: BACKUP`, supply its [channel profiles and S3 configuration](../../../reference/configuration/bridge_config.md#backup-piles), and enable `feature_flags.enable_blob_depot_data_cooling` before provisioning. Provide compute nodes capable of hosting BlobDepot tablets in this pile when it joins.
 
+After registering the pile and before provisioning it, install its S3 credentials as a cluster administrator. The command takes the pile name and reads a JSON object with two string fields, `access_key` and `secret_key`, from standard input. The following command installs the pair from a file readable only by the administrator.
+
+```bash
+{{ ydb-cli }} -e grpcs://ydb.example.com:2135 -y admin cluster bridge set-backup-credentials archive --from-stdin < /secure/archive-s3.json
+```
+
+To rotate either key, run the same command with the replacement pair. Keep the old pair valid until the new pair is in use and outstanding S3 requests have completed. A rotation keeps the pile's configuration revision.
+
 While the pile is `INACTIVE`, define each backing pool with the exact name referenced by a channel profile and set `BackupPileName` to the pile name. This reserves the pool for the pile's BlobDepot channels and restricts physical placement to its disks. Dedicated pools can be used with the default value of `enable_non_uniform_storage`. For example, save the following request as `archive-local.txt`. Adjust the box, erasure, disk type and group count for the deployment.
 
 ```protobuf
@@ -284,7 +292,7 @@ ydbd -s <endpoint> admin bs config invoke --proto-file archive-local.txt
 
 Run `bridge provision-pile`, then `bridge join-pile` as for a regular pile. Provisioning allocates local physical capacity for the channel pools, the static group parts, and a virtual member of each dynamic bridged group. BlobDepot uses the pile's compute during synchronization. Follow progress with `admin cluster bridge list`. After the pile reaches `SYNCHRONIZED`, the usual switchover and failover commands can promote it to `PRIMARY`.
 
-To rotate credentials or change upload settings, fetch the current cluster YAML, edit `backup.s3`, and apply it with `admin cluster config replace -f config.yaml`. The controller delivers the revision to existing depots and uses it when creating new ones. Keep the previous credentials valid while the depots apply the change. Run `admin cluster bridge list groups --pile archive --detailed` and check that each virtual member’s applied revision reaches its desired revision. To change an endpoint or other routing setting, first verify that the new route reaches the same objects, including writes in flight. Use the `--confirm-s3-route-change` option for each affected pile.
+To change upload settings, fetch the current cluster YAML, edit `backup.s3`, and apply it with `admin cluster config replace -f config.yaml`. The controller delivers the revision to existing depots and uses it when creating new ones. Run `admin cluster bridge list groups --pile archive --detailed` and check that each virtual member’s applied revision reaches its desired revision. Before changing an endpoint or other routing setting, verify that the new route reaches the same objects, including writes in flight. Use `--confirm-s3-route-change` for each affected pile.
 
 ```bash
 {{ ydb-cli }} -y admin cluster config replace -f config.yaml --confirm-s3-route-change archive
