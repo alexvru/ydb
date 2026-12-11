@@ -233,7 +233,7 @@ Adding a pile allocates its storage and synchronizes bridged data without stoppi
     {{ ydb-cli }} -e grpc://<node>:2135 admin cluster bridge list
     ```
 
-    The nodes remain idle while the command output shows the pile as `INACTIVE`.
+    The nodes remain idle while the command output shows the pile as `NOT_PROVISIONED`.
 
 5. Provision storage for the pile:
 
@@ -257,9 +257,66 @@ Adding a pile allocates its storage and synchronizes bridged data without stoppi
 
 For command details, see [provision-pile](../../../reference/ydb-cli/commands/bridge/provision-pile.md) and [join-pile](../../../reference/ydb-cli/commands/bridge/rejoin.md).
 
+### Manage a backup pile {#backup-pile}
+
+A backup pile uses local storage for BlobDepot tablet metadata and pending writes, and stores cooled data in an S3 bucket. Before adding the pile, upgrade the BlobStorage Controller and participating nodes to a version that supports backup piles. The pile needs local storage and compute nodes that can host its BlobDepot tablets.
+
+Follow [Add a pile](#add-pile) through registration of the new pile and its hosts. In the cluster YAML, set `type: BACKUP`, specify the [channel profiles and S3 settings](../../../reference/configuration/bridge_config.md#backup-piles), and enable `feature_flags.enable_blob_depot_data_cooling`. When `admin cluster bridge list piles` shows `archive` as `NOT_PROVISIONED`, complete the following steps before provisioning.
+
+1. Install the S3 keys as a cluster administrator. Give the key pair access to the configured bucket and prefix. Store the two nonempty string fields `access_key` and `secret_key` in a JSON file readable only by the administrator. The command reads the file from standard input.
+
+    ```bash
+    {{ ydb-cli }} -e grpcs://ydb.example.com:2135 -y admin cluster bridge set-s3-keys --pile archive --from-stdin < /secure/archive-s3.json
+    ```
+
+2. Define each physical pool named in the channel profiles. Set `BackupPileName` to reserve the pool for this pile's BlobDepot channels. Choose the erasure scheme, group geometry, and disk filter to fit the [failure domains](../../../concepts/topology.md) within the backup pile. For example, the following request defines a pool in box 1 and requests one `block-4-2` group when the pile is provisioned. Its default geometry requires eligible SSDs in at least eight failure domains in the pile, typically eight racks in one data center. Save the request as `archive-local.txt`.
+
+    ```protobuf
+    Command {
+      DefineStoragePool {
+        BoxId: 1
+        Name: "archive-local"
+        BackupPileName: "archive"
+        BridgeMode: false
+        NumGroups: 1
+        ErasureSpecies: "block-4-2"
+        VDiskKind: "Default"
+        PDiskFilter { Property { Type: SSD } }
+      }
+    }
+    ```
+
+    Submit the request to the BlobStorage Controller. Dedicated backup pools work with the default value of `enable_non_uniform_storage`.
+
+    ```bash
+    ydbd -s grpcs://ydb.example.com:2135 admin bs config invoke --proto-file archive-local.txt
+    ```
+
+3. Run `admin cluster bridge provision-pile --pile archive` to allocate its local storage groups, static group parts, and a virtual member for each dynamic bridged group. After the pile reaches `DISCONNECTED`, run `admin cluster bridge join-pile --pile archive` and follow synchronization with `admin cluster bridge list piles`. Once the pile reaches `SYNCHRONIZED`, the usual [switchover](#switchover) and [failover](#failover) commands can promote it to `PRIMARY`.
+
+#### Update keys, cooling settings, or the S3 route
+
+To rotate keys, run `set-s3-keys` again with the replacement pair. Keep the old keys valid until all members have applied the update and outstanding S3 requests have completed.
+
+To change cooling settings, edit `backup.s3.async_mode` in the current cluster YAML and apply it with `admin cluster config replace -f config.yaml`. The controller also uses the updated settings for newly created members.
+
+To change the S3 endpoint or another routing setting on a provisioned pile, use [{{ ydb-short-name }} DSTool](../../../reference/ydb-dstool/connect.md). Verify that the new route accesses the same objects, including writes already in flight. Supply the complete desired route in a JSON file. Omitted routing fields revert to their defaults. For example, save this route as `archive-route.json` and apply it to `archive`.
+
+```json
+{"Settings": {"Endpoint": "s3-alias.example.com", "Scheme": "HTTPS"}}
+```
+
+```bash
+ydb-dstool -e grpcs://ydb.example.com:2135 group update-s3 --backup-pile archive --route archive-route.json --confirm-s3-route-change
+```
+
+The controller applies updates in batches. Run `admin cluster bridge list groups --pile archive --detailed` and check that `AppliedConfigRevision` reaches `DesiredConfigRevision` for every virtual member. The cluster YAML continues to show the initial route after a route update.
+
+A provisioned pile keeps its bucket, effective key prefix, and channel bindings. When you [destroy the pile](#remove-pile), the controller removes its virtual groups and releases the physical groups in its dedicated pools. The pools retain their configured group counts for subsequent provisioning. After removal, the bucket owner handles cleanup of any objects left under the former BlobDepot prefixes. If you remove the pile definition from the cluster configuration and later add it again, install keys for the new definition.
+
 ### Remove a pile {#remove-pile}
 
-Removing a pile permanently deletes its storage-group parts and all data in them.
+Removing a pile permanently deletes its storage-group parts and their local data. For S3 cleanup, see [Manage a backup pile](#backup-pile).
 
 1. If the only retained copies of any database are in the pile being removed, for example after switching to ordinary storage with `--retain-pile pile-b`, first [switch that database to bridged storage](#database-mode). Pile states may remain unchanged. Before switching the database back to ordinary storage with `--retain-pile pile-a`, wait until every storage group being converted has a `SYNCED` part in `pile-a`, as described in [Verifying a database mode change](#verify-database-mode). After the switch to ordinary storage, redundant group parts enter `BLOCKS` and are deleted in the background.
 
@@ -283,9 +340,9 @@ Removing a pile permanently deletes its storage-group parts and all data in them
 
     Before starting the `REMOVE` operation, {{ ydb-short-name }} checks that no ordinary storage group has VDisks in this pile and no bridged group depends solely on its part there. If this check fails, the command returns an error with the group ID and does not start removal. Resolve the cause of the error and rerun the command.
 
-    After the check succeeds, the command starts a `REMOVE` operation. Use [bridge list](#list) to wait until the pending operation clears and the pile becomes `INACTIVE`. Without the global `-y` option, the command asks for confirmation before deleting data.
+    After the check succeeds, the command starts a `REMOVE` operation. Use [bridge list](#list) to wait until the pending operation clears and the pile becomes `NOT_PROVISIONED`. Without the global `-y` option, the command asks for confirmation before deleting data.
 
-4. After the pile becomes `INACTIVE`, remove its entry from `bridge_config.piles`, its hosts from `hosts`, and its node IDs from any explicit `system_tablets` lists. From `host_configs`, remove only configurations that are no longer referenced by any remaining host. In the example above, keep the configuration with `host_config_id: 1` because it is used by `node-a1`.
+4. After the pile becomes `NOT_PROVISIONED`, remove its entry from `bridge_config.piles`, its hosts from `hosts`, and its node IDs from any explicit `system_tablets` lists. From `host_configs`, remove only configurations that are no longer referenced by any remaining host. In the example above, keep the configuration with `host_config_id: 1` because it is used by `node-a1`.
 
 For command details, see [admin cluster bridge destroy-pile](../../../reference/ydb-cli/commands/bridge/destroy-pile.md).
 
